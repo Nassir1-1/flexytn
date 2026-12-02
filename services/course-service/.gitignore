@@ -1,0 +1,24 @@
+# Java stuff
+/target
+*.class
+*.log
+
+# Maven
+.mvn/
+.pom.xml.tag
+.pom.xml.releaseBackup
+.pom.xml.versionsBackup
+
+# IntelliJ
+.idea/
+*.iml
+
+# VS Code
+.vscode/
+
+# OS files
+.DS_Store
+
+# ENV files
+.env
+*.env

@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package streaming.watch.v1;
+
+// Service gRPC "Watch" : suivi de visionnage (reprise de lecture, historique, tendances).
+service WatchService {
+  // Unaire : enregistre la position de lecture d'un utilisateur pour un contenu.
+  rpc RecordProgress (ProgressRequest) returns (ProgressReply);
+
+  // Unaire : retourne la position de lecture courante.
+  rpc GetProgress (GetProgressRequest) returns (ProgressReply);
+
+  // Unaire : historique de visionnage de l'utilisateur authentifie.
+  rpc GetHistory (HistoryRequest) returns (HistoryReply);
+
+  // Client streaming : le lecteur envoie un flux de "heartbeats", une seule reponse finale.
+  rpc StreamHeartbeats (stream ProgressRequest) returns (StreamSummary);
+
+  // Server streaming : flux des contenus les plus regardes (tendances).
+  rpc StreamTopWatched (TopRequest) returns (stream TopItem);
+}
+
+message ProgressRequest {
+  string content_id = 1;        // identifiant du film (Movie._id) ou de l'episode
+  string content_type = 2;      // "MOVIE" | "EPISODE"
+  int32 position_seconds = 3;   // position de lecture
+  int32 duration_seconds = 4;   // duree totale
+}
+
+message GetProgressRequest {
+  string content_id = 1;
+}
+
+message ProgressReply {
+  string user_email = 1;
+  string content_id = 2;
+  string content_type = 3;
+  int32 position_seconds = 4;
+  int32 duration_seconds = 5;
+  bool completed = 6;           // true si >= 90 % regarde
+  int64 updated_at = 7;         // epoch millis
+}
+
+message HistoryRequest {
+  int32 limit = 1;              // 0 => valeur par defaut (20)
+}
+
+message HistoryReply {
+  repeated ProgressReply items = 1;
+}
+
+message StreamSummary {
+  int32 heartbeats_received = 1;
+  int32 last_position_seconds = 2;
+}
+
+message TopRequest {
+  int32 limit = 1;              // 0 => valeur par defaut (10)
+}
+
+message TopItem {
+  string content_id = 1;
+  int32 views = 2;
+  int32 completions = 3;
+}

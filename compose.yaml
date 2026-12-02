@@ -1,0 +1,71 @@
+services:
+  express:
+    depends_on:
+      - auth
+      - watch
+    environment:
+      PORT: "3000"
+      MONGO_URI: mongodb://host.docker.internal:27017/movies
+      ACCESS_TOKEN: ${ACCESS_TOKEN}
+      WATCH_GRPC_ADDR: watch:50051
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    build:
+      context: ./services/movie-service
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    develop:
+      watch:
+        - path: ./services/movie-service/package.json
+          action: rebuild
+        - path: ./services/movie-service/package-lock.json
+          action: rebuild
+        - path: ./services/movie-service
+          target: /app
+          action: sync
+
+  auth:
+    build:
+      context: ./services/Auth-Service/authservice
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      ACCESS_TOKEN: ${ACCESS_TOKEN}
+      SPRING_DATA_MONGODB_URI: mongodb://host.docker.internal:27017/test
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    develop:
+      watch:
+        - path: ./services/Auth-Service/authservice/pom.xml
+          action: rebuild
+        - path: ./services/Auth-Service/authservice/src/main/java
+          target: /app
+          action: sync
+        - path: ./services/Auth-Service/authservice/src/main/resources
+          target: /app/resources
+          action: sync
+
+  billing-service:
+    depends_on:
+      - auth
+    build:
+      context: ./services/billing-service/BillingService
+      dockerfile: Dockerfile
+    env_file:
+      - ./services/billing-service/BillingService/.env
+    ports:
+      - "9090:5000"
+
+  # gRPC Watch-Service
+  watch:
+    build:
+      context: ./services/watch-service
+      dockerfile: Dockerfile
+    environment:
+      GRPC_PORT: 50051
+      ACCESS_TOKEN: ${ACCESS_TOKEN}
+      MONGO_URI: ${MONGO_URI:-}
+    ports:
+      - "50051:50051"

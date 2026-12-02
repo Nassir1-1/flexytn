@@ -1,0 +1,17 @@
+{
+  "name": "watch-service",
+  "version": "1.0.0",
+  "description": "Service gRPC de suivi de visionnage (progression, historique, tendances)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/smoke.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@grpc/grpc-js": "^1.12.0",
+    "@grpc/proto-loader": "^0.7.13",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.0.1"
+  }
+}
