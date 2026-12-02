@@ -19,15 +19,8 @@ WORKDIR /app
 # Copy published files from build stage
 COPY --from=build /out .
 
-# Set environment variables (can also be passed at runtime)
-ENV BILLING_DB_SERVER=hopper.proxy.rlwy.net
-ENV BILLING_DB_PORT=13996
-ENV BILLING_DB_NAME=railway
-ENV BILLING_DB_USER=root
-ENV BILLING_DB_PASSWORD=TnScFaMwUroKPIiDZDfrZbIMoHQWpsWd
-ENV BILLING_DB_ALLOWPUBLICKEYRETRIEVAL=true
-ENV BILLING_DB_SSLMODE=None
-ENV PARTNER_SECRET=your_partner_secret_here
+# Configuration (DB, secrets, PayPal) is injected at runtime by Docker Compose / the environment.
+# Nothing sensitive is stored in the image. See the root .env.example for variable names.
 ENV BILLING_SERVICE_PORT=5000
 
 # Expose the port

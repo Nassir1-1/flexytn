@@ -1,39 +1,71 @@
-services:
-  express:
-    depends_on:
-      - auth
-      - watch
-    environment:
-      PORT: "3000"
-      MONGO_URI: mongodb://host.docker.internal:27017/movies
-      ACCESS_TOKEN: ${ACCESS_TOKEN}
-      WATCH_GRPC_ADDR: watch:50051
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    build:
-      context: ./services/movie-service
-      dockerfile: Dockerfile
-    ports:
-      - "3000:3000"
-    develop:
-      watch:
-        - path: ./services/movie-service/package.json
-          action: rebuild
-        - path: ./services/movie-service/package-lock.json
-          action: rebuild
-        - path: ./services/movie-service
-          target: /app
-          action: sync
+# FlexyTN - SOA streaming platform
+#   Frontend (React, run with npm)  : http://localhost:3001
+#   auth            REST + JWT      : http://localhost:8080/auth
+#   express         REST (movies)   : http://localhost:3000/movies   (also REST -> gRPC gateway)
+#   watch           gRPC            : localhost:50051 (internal use by express)
+#   course-service  SOAP            : http://localhost:6002/movieExtra?wsdl
+#   billing-service SOAP + REST     : http://localhost:9090/BillingService.svc  and  /api/paypal
+# All variables come from the root .env file (copy .env.example). Never commit .env.
 
+services:
+  # ---------------- Databases ----------------
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-course}
+      POSTGRES_USER: ${DB_USER:-course}
+      POSTGRES_PASSWORD: ${DB_PASS:?Set DB_PASS in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./services/course-service/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${BILLING_DB_NAME:-billing}
+      MYSQL_USER: ${BILLING_DB_USER:-billing}
+      MYSQL_PASSWORD: ${BILLING_DB_PASSWORD:?Set BILLING_DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./services/billing-service/BillingService/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  # ---------------- Services ----------------
   auth:
     build:
       context: ./services/Auth-Service/authservice
       dockerfile: Dockerfile
+    depends_on:
+      mongo:
+        condition: service_healthy
     ports:
       - "8080:8080"
     environment:
-      ACCESS_TOKEN: ${ACCESS_TOKEN}
-      SPRING_DATA_MONGODB_URI: mongodb://host.docker.internal:27017/test
+      ACCESS_TOKEN: ${ACCESS_TOKEN:?Set ACCESS_TOKEN in .env}
+      SPRING_DATA_MONGODB_URI: ${MONGO_URL:-mongodb://mongo:27017}/test
     extra_hosts:
       - "host.docker.internal:host-gateway"
     develop:
@@ -47,25 +79,109 @@ services:
           target: /app/resources
           action: sync
 
-  billing-service:
-    depends_on:
-      - auth
+  express:
     build:
-      context: ./services/billing-service/BillingService
+      context: ./services/movie-service
       dockerfile: Dockerfile
-    env_file:
-      - ./services/billing-service/BillingService/.env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      auth:
+        condition: service_started
+      watch:
+        condition: service_started
     ports:
-      - "9090:5000"
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      MONGO_URI: ${MONGO_URL:-mongodb://mongo:27017}/movies
+      ACCESS_TOKEN: ${ACCESS_TOKEN:?Set ACCESS_TOKEN in .env}
+      WATCH_GRPC_ADDR: watch:50051
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    develop:
+      watch:
+        - path: ./services/movie-service/package.json
+          action: rebuild
+        - path: ./services/movie-service/package-lock.json
+          action: rebuild
+        - path: ./services/movie-service
+          target: /app
+          action: sync
 
-  # gRPC Watch-Service
+  # gRPC Watch-Service (watch progress, history, trending)
   watch:
     build:
       context: ./services/watch-service
       dockerfile: Dockerfile
+    depends_on:
+      mongo:
+        condition: service_healthy
     environment:
-      GRPC_PORT: 50051
-      ACCESS_TOKEN: ${ACCESS_TOKEN}
-      MONGO_URI: ${MONGO_URI:-}
+      GRPC_PORT: "50051"
+      ACCESS_TOKEN: ${ACCESS_TOKEN:?Set ACCESS_TOKEN in .env}
+      MONGO_URI: ${MONGO_URL:-mongodb://mongo:27017}/watch
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "50051:50051"
+
+  # SOAP service: series / seasons / episodes (Java 17, JAX-WS, PostgreSQL)
+  course-service:
+    build:
+      context: ./services/course-service
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: on-failure
+    ports:
+      - "6002:6002"
+    environment:
+      PORT_EXTRA: "6002"
+      # Default: the local postgres container above. For Supabase, set DB_URL/DB_USER/DB_PASS in .env.
+      DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/${DB_NAME:-course}}
+      DB_USER: ${DB_USER:-course}
+      DB_PASS: ${DB_PASS:?Set DB_PASS in .env}
+      # Same secret as the Auth-Service: tokens signed by Auth must validate here.
+      JWT_SECRET: ${ACCESS_TOKEN:?Set ACCESS_TOKEN in .env}
+      CORS_ORIGINS: ${FRONTEND_URL:-http://localhost:3001}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/6002'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  # SOAP (/BillingService.svc) + REST (/api/paypal) - host port 9090 -> container port 5000
+  billing-service:
+    build:
+      context: ./services/billing-service/BillingService
+      dockerfile: Dockerfile
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: on-failure
+    ports:
+      - "9090:5000"
+    environment:
+      BILLING_SERVICE_PORT: "5000"
+      BILLING_DB_SERVER: ${BILLING_DB_SERVER:-mysql}
+      BILLING_DB_PORT: ${BILLING_DB_PORT:-3306}
+      BILLING_DB_NAME: ${BILLING_DB_NAME:-billing}
+      BILLING_DB_USER: ${BILLING_DB_USER:-billing}
+      BILLING_DB_PASSWORD: ${BILLING_DB_PASSWORD:?Set BILLING_DB_PASSWORD in .env}
+      BILLING_DB_ALLOWPUBLICKEYRETRIEVAL: "true"
+      BILLING_DB_SSLMODE: ${BILLING_DB_SSLMODE:-None}
+      # Billing validates the Auth-Service JWT with this value: it must equal ACCESS_TOKEN.
+      PARTNER_SECRET: ${ACCESS_TOKEN:?Set ACCESS_TOKEN in .env}
+      PaypalSettings__ClientId: ${PAYPAL_CLIENT_ID:-}
+      PaypalSettings__Secret: ${PAYPAL_SECRET:-}
+      # PayPal redirects the browser here, so it must be the host-facing URL (9090, not 5000).
+      AppSettings__BaseUrl: ${BILLING_PUBLIC_URL:-http://localhost:9090}
+      AppSettings__MoviesPageUrl: ${FRONTEND_URL:-http://localhost:3001}
+
+volumes:
+  mongo_data:
+  postgres_data:
+  mysql_data:

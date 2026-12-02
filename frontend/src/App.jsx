@@ -29,8 +29,12 @@ export default function SOAClient() {
 
   const AUTH_URL = 'http://localhost:8080/auth';
   const MOVIE_URL = 'http://localhost:3000/movies';
-  const BILLING_URL = 'http://localhost:5000/api/paypal';
-  const SOAP_URL = 'http://localhost:6001/movie';
+  // Billing: Docker maps host port 9090 -> container port 5000.
+  const BILLING_URL =
+    process.env.REACT_APP_BILLING_URL || 'http://localhost:9090/api/paypal';
+  // Java SOAP service (course-service): WSDL at <SOAP_URL>?wsdl
+  const SOAP_URL =
+    process.env.REACT_APP_SOAP_URL || 'http://localhost:6002/movieExtra';
 
   // ==================== AUTH STATE ====================
 
@@ -57,6 +61,9 @@ export default function SOAClient() {
   const [movies, setMovies] = useState([]);
   const [movieForm, setMovieForm] = useState(emptyMovieForm);
   const [editingMovie, setEditingMovie] = useState(null);
+
+  // Watch progress (REST -> Movie-Service -> gRPC Watch-Service)
+  const [history, setHistory] = useState([]);
 
   // ==================== SERIES VIEWING STATE ====================
 
@@ -202,6 +209,7 @@ export default function SOAClient() {
     setEpisodes({});
     setSelectedEpisode(null);
     setEditingMovie(null);
+    setHistory([]);
   };
 
   // ==================== MOVIE HANDLERS ====================
@@ -219,6 +227,7 @@ export default function SOAClient() {
       if (response.ok) {
         const data = await response.json();
         setMovies(Array.isArray(data) ? data : []);
+        fetchHistory();
       } else {
         const data = await response.json().catch(() => ({}));
         console.error('Fetch movies error:', data);
@@ -230,6 +239,63 @@ export default function SOAClient() {
     } finally {
       setLoading(false);
     }
+  };
+
+  // ==================== WATCH PROGRESS (gRPC via Movie-Service) ====================
+
+  const MOVIE_DURATION_SECONDS = 7200; // demo value: movies have no duration field
+
+  const fetchHistory = async () => {
+    try {
+      const response = await fetch(`${MOVIE_URL}/me/history`, {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('jwtToken')}`
+        }
+      });
+      if (response.ok) setHistory(await response.json());
+    } catch (error) {
+      console.error('History error:', error.message);
+    }
+  };
+
+  const progressOf = (movieId) =>
+    history.find((item) => item.content_id === movieId);
+
+  // Simulates watching: adds `deltaSeconds` to the saved position (gRPC RecordProgress)
+  const recordProgress = async (movie, deltaSeconds = 600) => {
+    const current = progressOf(movie._id);
+    const position = Math.min(
+      (current ? current.position_seconds : 0) + deltaSeconds,
+      MOVIE_DURATION_SECONDS
+    );
+
+    try {
+      const response = await fetch(`${MOVIE_URL}/${movie._id}/progress`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('jwtToken')}`
+        },
+        body: JSON.stringify({
+          positionSeconds: position,
+          durationSeconds: MOVIE_DURATION_SECONDS
+        })
+      });
+
+      if (response.ok) {
+        fetchHistory();
+      } else {
+        const data = await response.json().catch(() => ({}));
+        alert(data.message || `Could not save progress (${response.status})`);
+      }
+    } catch (error) {
+      alert('Could not save progress: ' + error.message);
+    }
+  };
+
+  const formatTime = (seconds) => {
+    const minutes = Math.floor(seconds / 60);
+    return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}`;
   };
 
   const createMovie = async () => {
@@ -362,6 +428,30 @@ export default function SOAClient() {
 </soap:Envelope>`;
   };
 
+  // Namespace-agnostic helpers for SOAP responses
+  const parseXml = (text) => new DOMParser().parseFromString(text, 'text/xml');
+
+  const xmlText = (node, name) =>
+    node.getElementsByTagNameNS('*', name)[0]?.textContent;
+
+  const soapFault = (xmlDoc) =>
+    xmlDoc.getElementsByTagNameNS('*', 'faultstring')[0]?.textContent || null;
+
+  // Sends a SOAP request; throws an Error with the fault message if the service rejects it.
+  const callSoap = async (bodyContent) => {
+    const response = await fetch(SOAP_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/xml; charset=utf-8', SOAPAction: '' },
+      body: createSoapEnvelope(bodyContent)
+    });
+    const xmlDoc = parseXml(await response.text());
+    const fault = soapFault(xmlDoc);
+    if (fault || !response.ok) {
+      throw new Error(fault || `SOAP request failed (${response.status})`);
+    }
+    return xmlDoc;
+  };
+
   // ==================== VIEW MOVIE OR SERIES ====================
 
   const viewContentDetails = async (content) => {
@@ -374,37 +464,16 @@ export default function SOAClient() {
     try {
       setLoading(true);
 
-      const seriesRequest = createSoapEnvelope(`
+      const xmlDoc = await callSoap(`
         <mov:getSeriesByTitle>
-          <arg0>${escapeXml(content.title)}</arg0>
-          <arg1>${escapeXml(token)}</arg1>
+          <title>${escapeXml(content.title)}</title>
+          <token>${escapeXml(token)}</token>
         </mov:getSeriesByTitle>
       `);
 
-      const response = await fetch(SOAP_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'text/xml',
-          SOAPAction: ''
-        },
-        body: seriesRequest
-      });
+      const seriesId = xmlText(xmlDoc, 'seriesId');
 
-      const responseText = await response.text();
-
-      console.log('Series response:', responseText);
-
-      const parser = new DOMParser();
-      const xmlDoc = parser.parseFromString(
-        responseText,
-        'text/xml'
-      );
-
-      const seriesIdNode =
-        xmlDoc.getElementsByTagName('seriesId')[0];
-
-      if (seriesIdNode?.textContent) {
-        const seriesId = seriesIdNode.textContent;
+      if (seriesId) {
         await fetchSeasons(seriesId);
       } else {
         console.log('No SOAP series found. Showing standalone movie.');
@@ -420,50 +489,23 @@ export default function SOAClient() {
 
   const fetchSeasons = async (seriesId) => {
     try {
-      const seasonsRequest = createSoapEnvelope(`
+      const xmlDoc = await callSoap(`
         <mov:getSeasonsBySeries>
-          <arg0>${escapeXml(seriesId)}</arg0>
-          <arg1>${escapeXml(token)}</arg1>
+          <seriesId>${escapeXml(seriesId)}</seriesId>
+          <token>${escapeXml(token)}</token>
         </mov:getSeasonsBySeries>
       `);
 
-      const response = await fetch(SOAP_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'text/xml',
-          SOAPAction: ''
-        },
-        body: seasonsRequest
-      });
-
-      const responseText = await response.text();
-
-      console.log('Seasons response:', responseText);
-
-      const parser = new DOMParser();
-      const xmlDoc = parser.parseFromString(
-        responseText,
-        'text/xml'
-      );
-
-      const returnNodes = xmlDoc.getElementsByTagName('return');
+      const returnNodes = xmlDoc.getElementsByTagNameNS('*', 'return');
       const seasonsData = [];
 
       for (let i = 0; i < returnNodes.length; i++) {
         const node = returnNodes[i];
-
-        const seasonId =
-          node.getElementsByTagName('seasonId')[0]?.textContent;
-
-        const seasonNumber =
-          node.getElementsByTagName('seasonNumber')[0]?.textContent;
+        const seasonId = xmlText(node, 'seasonId');
+        const seasonNumber = xmlText(node, 'seasonNumber');
 
         if (seasonId && seasonNumber) {
-          seasonsData.push({
-            seasonId,
-            seasonNumber
-          });
-
+          seasonsData.push({ seasonId, seasonNumber });
           await fetchEpisodes(seasonId);
         }
       }
@@ -478,54 +520,24 @@ export default function SOAClient() {
 
   const fetchEpisodes = async (seasonId) => {
     try {
-      const episodesRequest = createSoapEnvelope(`
+      const xmlDoc = await callSoap(`
         <mov:getEpisodesBySeason>
-          <arg0>${escapeXml(seasonId)}</arg0>
-          <arg1>${escapeXml(token)}</arg1>
+          <seasonId>${escapeXml(seasonId)}</seasonId>
+          <token>${escapeXml(token)}</token>
         </mov:getEpisodesBySeason>
       `);
 
-      const response = await fetch(SOAP_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'text/xml',
-          SOAPAction: ''
-        },
-        body: episodesRequest
-      });
-
-      const responseText = await response.text();
-
-      console.log(
-        'Episodes response for season',
-        seasonId,
-        ':',
-        responseText
-      );
-
-      const parser = new DOMParser();
-      const xmlDoc = parser.parseFromString(
-        responseText,
-        'text/xml'
-      );
-
-      const returnNodes = xmlDoc.getElementsByTagName('return');
+      const returnNodes = xmlDoc.getElementsByTagNameNS('*', 'return');
       const episodesData = [];
 
       for (let i = 0; i < returnNodes.length; i++) {
         const node = returnNodes[i];
-
         episodesData.push({
-          episodeId:
-            node.getElementsByTagName('episodeId')[0]?.textContent,
-          episodeNumber:
-            node.getElementsByTagName('episodeNumber')[0]?.textContent,
-          title:
-            node.getElementsByTagName('title')[0]?.textContent,
-          durationMinutes:
-            node.getElementsByTagName('durationMinutes')[0]?.textContent,
-          videoUrl:
-            node.getElementsByTagName('videoUrl')[0]?.textContent
+          episodeId: xmlText(node, 'episodeId'),
+          episodeNumber: xmlText(node, 'episodeNumber'),
+          title: xmlText(node, 'title'),
+          durationMinutes: xmlText(node, 'durationMinutes'),
+          videoUrl: xmlText(node, 'videoUrl')
         });
       }
 
@@ -544,40 +556,23 @@ export default function SOAClient() {
     try {
       setLoading(true);
 
-      const soapRequest = createSoapEnvelope(`
+      await callSoap(`
         <mov:addSeries>
-          <arg0>${escapeXml(seriesForm.title)}</arg0>
-          <arg1>${escapeXml(seriesForm.description)}</arg1>
-          <arg2>${escapeXml(seriesForm.genre)}</arg2>
-          <arg3>${escapeXml(seriesForm.releaseYear)}</arg3>
-          <arg4>${escapeXml(token)}</arg4>
+          <title>${escapeXml(seriesForm.title)}</title>
+          <description>${escapeXml(seriesForm.description)}</description>
+          <genre>${escapeXml(seriesForm.genre)}</genre>
+          <releaseYear>${escapeXml(seriesForm.releaseYear)}</releaseYear>
+          <token>${escapeXml(token)}</token>
         </mov:addSeries>
       `);
 
-      const response = await fetch(SOAP_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'text/xml',
-          SOAPAction: ''
-        },
-        body: soapRequest
+      alert('Series added successfully!');
+      setSeriesForm({
+        title: '',
+        description: '',
+        genre: '',
+        releaseYear: new Date().getFullYear()
       });
-
-      const responseText = await response.text();
-
-      if (response.ok && !responseText.includes('Fault')) {
-        alert('Series added successfully!');
-
-        setSeriesForm({
-          title: '',
-          description: '',
-          genre: '',
-          releaseYear: new Date().getFullYear()
-        });
-      } else {
-        console.error(responseText);
-        alert('Failed to add series. Check the SOAP response.');
-      }
     } catch (error) {
       alert('Failed to create series: ' + error.message);
     } finally {
@@ -591,38 +586,21 @@ export default function SOAClient() {
     try {
       setLoading(true);
 
-      const soapRequest = createSoapEnvelope(`
+      await callSoap(`
         <mov:addSeason>
-          <arg0>${escapeXml(seasonForm.seriesId)}</arg0>
-          <arg1>${escapeXml(seasonForm.seasonNumber)}</arg1>
-          <arg2>${escapeXml(seasonForm.releaseYear)}</arg2>
-          <arg3>${escapeXml(token)}</arg3>
+          <seriesId>${escapeXml(seasonForm.seriesId)}</seriesId>
+          <seasonNumber>${escapeXml(seasonForm.seasonNumber)}</seasonNumber>
+          <releaseYear>${escapeXml(seasonForm.releaseYear)}</releaseYear>
+          <token>${escapeXml(token)}</token>
         </mov:addSeason>
       `);
 
-      const response = await fetch(SOAP_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'text/xml',
-          SOAPAction: ''
-        },
-        body: soapRequest
+      alert('Season added successfully!');
+      setSeasonForm({
+        seriesId: '',
+        seasonNumber: 1,
+        releaseYear: new Date().getFullYear()
       });
-
-      const responseText = await response.text();
-
-      if (response.ok && !responseText.includes('Fault')) {
-        alert('Season added successfully!');
-
-        setSeasonForm({
-          seriesId: '',
-          seasonNumber: 1,
-          releaseYear: new Date().getFullYear()
-        });
-      } else {
-        console.error(responseText);
-        alert('Failed to add season. Check the SOAP response.');
-      }
     } catch (error) {
       alert('Failed to create season: ' + error.message);
     } finally {
@@ -636,42 +614,25 @@ export default function SOAClient() {
     try {
       setLoading(true);
 
-      const soapRequest = createSoapEnvelope(`
+      await callSoap(`
         <mov:addEpisode>
-          <arg0>${escapeXml(episodeForm.seasonId)}</arg0>
-          <arg1>${escapeXml(episodeForm.episodeNumber)}</arg1>
-          <arg2>${escapeXml(episodeForm.title)}</arg2>
-          <arg3>${escapeXml(episodeForm.durationMinutes)}</arg3>
-          <arg4>${escapeXml(episodeForm.videoUrl)}</arg4>
-          <arg5>${escapeXml(token)}</arg5>
+          <seasonId>${escapeXml(episodeForm.seasonId)}</seasonId>
+          <episodeNumber>${escapeXml(episodeForm.episodeNumber)}</episodeNumber>
+          <title>${escapeXml(episodeForm.title)}</title>
+          <durationMinutes>${escapeXml(episodeForm.durationMinutes)}</durationMinutes>
+          <videoUrl>${escapeXml(episodeForm.videoUrl)}</videoUrl>
+          <token>${escapeXml(token)}</token>
         </mov:addEpisode>
       `);
 
-      const response = await fetch(SOAP_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'text/xml',
-          SOAPAction: ''
-        },
-        body: soapRequest
+      alert('Episode added successfully!');
+      setEpisodeForm({
+        seasonId: '',
+        episodeNumber: 1,
+        title: '',
+        durationMinutes: 45,
+        videoUrl: ''
       });
-
-      const responseText = await response.text();
-
-      if (response.ok && !responseText.includes('Fault')) {
-        alert('Episode added successfully!');
-
-        setEpisodeForm({
-          seasonId: '',
-          episodeNumber: 1,
-          title: '',
-          durationMinutes: 45,
-          videoUrl: ''
-        });
-      } else {
-        console.error(responseText);
-        alert('Failed to add episode. Check the SOAP response.');
-      }
     } catch (error) {
       alert('Failed to create episode: ' + error.message);
     } finally {
@@ -689,7 +650,8 @@ export default function SOAClient() {
         `${BILLING_URL}/check-subscription`,
         {
           headers: {
-            Authorization: `Bearer ${token}`
+            Authorization: `Bearer ${token}`,
+            'X-Partner-Email': user?.email || ''
           }
         }
       );
@@ -712,12 +674,13 @@ export default function SOAClient() {
       setLoading(true);
 
       const response = await fetch(
-        `${BILLING_URL}/create-subscription`,
+        `${BILLING_URL}/create-order`,
         {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
+            Authorization: `Bearer ${token}`,
+            'X-Partner-Email': user?.email || ''
           },
           body: JSON.stringify({
             plan: planName
@@ -1027,6 +990,48 @@ export default function SOAClient() {
               <small>Click refresh to load content</small>
             </div>
           ) : (
+            <>
+              {history.some((h) => !h.completed && movies.some((m) => m._id === h.content_id)) && (
+                <div style={{ marginBottom: '1.5rem' }}>
+                  <h3 style={{ marginBottom: '0.75rem' }}>
+                    <Play size={18} /> Continue watching (gRPC)
+                  </h3>
+                  <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    {history
+                      .filter((h) => !h.completed)
+                      .map((h) => {
+                        const movie = movies.find((m) => m._id === h.content_id);
+                        if (!movie) return null;
+                        const pct = h.duration_seconds
+                          ? Math.round((h.position_seconds / h.duration_seconds) * 100)
+                          : 0;
+                        return (
+                          <div key={h.content_id} className="movie-card" style={{ minWidth: 220 }}>
+                            <div className="movie-info">
+                              <h3>{movie.title}</h3>
+                              <small>
+                                {formatTime(h.position_seconds)} / {formatTime(h.duration_seconds)} ({pct}%)
+                              </small>
+                              <div style={{ background: '#ddd', borderRadius: 4, height: 6, margin: '6px 0' }}>
+                                <div style={{ width: pct + '%', height: 6, borderRadius: 4, background: '#2f6fbf' }} />
+                              </div>
+                            </div>
+                            <div className="movie-actions">
+                              <button
+                                onClick={() => viewContentDetails(movie)}
+                                className="btn btn-sm btn-primary"
+                                style={{ flex: 1 }}
+                              >
+                                <Play size={16} /> Resume
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
             <div className="movie-grid">
               {movies.map((movie) => (
                 <div key={movie._id} className="movie-card">
@@ -1195,13 +1200,32 @@ export default function SOAClient() {
                         )}
                       </div>
 
+                      {progressOf(movie._id) && (
+                        <small style={{ display: 'block', margin: '4px 0' }}>
+                          {progressOf(movie._id).completed
+                            ? 'Watched'
+                            : `Stopped at ${formatTime(progressOf(movie._id).position_seconds)}`}
+                        </small>
+                      )}
+
                       <div className="movie-actions">
                         <button
                           onClick={() => viewContentDetails(movie)}
                           className="btn btn-sm btn-primary"
                           style={{ flex: 1 }}
                         >
-                          <Play size={16} /> Watch
+                          <Play size={16} />{' '}
+                          {progressOf(movie._id) && !progressOf(movie._id).completed
+                            ? 'Continue'
+                            : 'Watch'}
+                        </button>
+
+                        <button
+                          onClick={() => recordProgress(movie)}
+                          className="btn btn-sm btn-secondary"
+                          title="Simulate watching 10 more minutes (gRPC RecordProgress)"
+                        >
+                          +10 min
                         </button>
 
                         {user?.role === 'ADMIN' && (
@@ -1229,6 +1253,7 @@ export default function SOAClient() {
                 </div>
               ))}
             </div>
+            </>
           )}
         </div>
       </div>

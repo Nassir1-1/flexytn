@@ -36,19 +36,19 @@ public interface MovieExtraService {
     );
     
     @WebMethod
-    List<String> getSeriesByTitle(
+    List<SeriesInfo> getSeriesByTitle(
         @WebParam(name = "title") String title, 
         @WebParam(name = "token") String token
     );
     
     @WebMethod
-    List<String> getSeasonsBySeries(
+    List<SeasonInfo> getSeasonsBySeries(
         @WebParam(name = "seriesId") int seriesId, 
         @WebParam(name = "token") String token
     );
     
     @WebMethod
-    List<String> getEpisodesBySeason(
+    List<EpisodeInfo> getEpisodesBySeason(
         @WebParam(name = "seasonId") int seasonId, 
         @WebParam(name = "token") String token
     );
