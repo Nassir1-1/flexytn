@@ -1,70 +1,417 @@
-# Getting Started with Create React App
+# 🎬 FlexyTN — Distributed Video Streaming Platform
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+### A Service-Oriented Architecture (SOA) Project
 
-## Available Scripts
+FlexyTN is a distributed video streaming platform developed using **Service-Oriented Architecture (SOA)** and microservices principles.
 
-In the project directory, you can run:
+The project demonstrates how independent backend services can communicate using three different communication technologies:
 
-### `npm start`
+- **REST API** — for authentication, movie management, and billing.
+- **SOAP Web Services** — for series management.
+- **gRPC** — for watch-related functionality.
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+The platform integrates these technologies into a unified application, providing users with a centralized interface for browsing content, managing their accounts, and accessing platform services.
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+---
 
-### `npm test`
+## 📌 Table of Contents
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+- [Project Overview](#-project-overview)
+- [Architecture](#-system-architecture)
+- [Backend Services](#-backend-services)
+- [Communication Technologies](#-communication-technologies)
+- [Technologies Used](#-technologies-used)
+- [Project Structure](#-project-structure)
+- [Getting Started](#-getting-started)
+- [Running the Application](#-running-the-application)
+- [Main Features](#-main-features)
+- [Learning Objectives](#-learning-objectives)
+- [Authors](#-authors)
 
-### `npm run build`
+---
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+## 🎯 Project Overview
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+FlexyTN is designed to demonstrate the implementation of a distributed application where different services are responsible for specific business functionalities.
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+Instead of building one large backend application, the system separates responsibilities into independent services.
 
-### `npm run eject`
+Each service exposes its own interface and communicates with other components through an appropriate protocol.
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+The main objectives are:
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+- Implement a distributed application using SOA principles.
+- Understand the differences between REST, SOAP, and gRPC.
+- Develop independent backend services.
+- Integrate multiple communication protocols into one application.
+- Manage communication between frontend and backend components.
+- Use Docker Compose to simplify service deployment.
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
+---
 
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
+## 🏗️ System Architecture
 
-## Learn More
+The application follows a service-oriented architecture composed of a React frontend and five backend services.
 
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
+### Architecture Overview
 
-To learn React, check out the [React documentation](https://reactjs.org/).
+```text
+                    ┌──────────────────────┐
+                    │                      │
+                    │     React Frontend  │
+                    │                      │
+                    └──────────┬───────────┘
+                               │
+              ┌────────────────┼─────────────────┐
+              │                │                 │
+              ▼                ▼                 ▼
+       ┌────────────┐   ┌────────────┐    ┌────────────┐
+       │    Auth    │   │   Movie    │    │   Billing  │
+       │   Service  │   │   Service  │    │   Service  │
+       └────────────┘   └────────────┘    └────────────┘
+              │                │                 │
+              └────────────────┴─────────────────┘
+                               │
+                         REST / HTTP
+                               │
+              ┌────────────────┴────────────────┐
+              │                                 │
+              ▼                                 ▼
+       ┌────────────┐                    ┌────────────┐
+       │   Series   │                    │   Watch    │
+       │   Service  │                    │   Service  │
+       └────────────┘                    └────────────┘
+              │                                 │
+             SOAP                             gRPC
+```
 
-### Code Splitting
+The frontend provides a unified interface while backend services handle their respective responsibilities independently.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
+---
 
-### Analyzing the Bundle Size
+## ⚙️ Backend Services
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
+The platform contains five backend services.
 
-### Making a Progressive Web App
+| Service | Communication Protocol | Port | Responsibility |
+|---|---|---:|---|
+| Authentication Service | REST | 8080 | User authentication and authorization |
+| Movie Service | REST | 3000 | Movie management and movie data |
+| Billing Service | REST | 5000 | Billing and PayPal integration |
+| Series Service | SOAP | 6001 | Series-related operations |
+| Watch Service | gRPC | 50051 | Watch-related functionality |
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
+### 1. Authentication Service
 
-### Advanced Configuration
+Responsible for managing user authentication and access control.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
+Main responsibilities:
 
-### Deployment
+- User registration and login.
+- Authentication using JWT.
+- Managing authenticated requests.
+- Role-based access control.
+- Distinguishing between administrators and regular users.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
+**Technology:** Java / Spring Boot, REST API, JWT.
 
-### `npm run build` fails to minify
+### 2. Movie Service
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+Responsible for movie-related operations.
+
+Main responsibilities:
+
+- Retrieve available movies.
+- Add new movies.
+- Update existing movie information.
+- Delete movies.
+- Manage movie information such as title, director, year, genre, description, poster, and video URL.
+
+**Technology:** Node.js, Express.js, REST API.
+
+### 3. Billing Service
+
+Responsible for handling billing-related operations.
+
+Main responsibilities:
+
+- Handle billing requests.
+- Integrate payment functionality.
+- Communicate with the payment provider.
+
+**Technology:** REST API, PayPal integration.
+
+### 4. Series Service
+
+Responsible for series-related operations using SOAP Web Services.
+
+Main responsibilities:
+
+- Handle series-related requests.
+- Exchange structured XML messages.
+- Demonstrate SOAP-based communication between application components.
+
+**Communication:** SOAP using XML messages.
+
+**Endpoint:** `http://localhost:6001/movie`
+
+### 5. Watch Service
+
+Responsible for watch-related functionality using gRPC.
+
+Main responsibilities:
+
+- Handle watch-related requests.
+- Demonstrate communication through gRPC.
+- Use Protocol Buffers for structured data exchange.
+- Provide a dedicated service for watch-related operations.
+
+**Communication:** gRPC.
+
+**Port:** `50051`
+
+---
+
+## 🔌 Communication Technologies
+
+One of the main objectives of FlexyTN is demonstrating three different communication technologies.
+
+### REST API
+
+REST (Representational State Transfer) is used by the Authentication, Movie, and Billing services.
+
+It relies on HTTP methods such as:
+
+| HTTP Method | Purpose |
+|---|---|
+| GET | Retrieve information |
+| POST | Create or submit information |
+| PUT | Update information |
+| DELETE | Remove information |
+
+REST services exchange data primarily using JSON.
+
+### SOAP Web Services
+
+SOAP (Simple Object Access Protocol) is used by the Series Service.
+
+It provides structured communication through XML messages.
+
+SOAP requests use a defined message structure, allowing services to exchange information independently of their implementation technologies.
+
+### gRPC
+
+gRPC is used by the Watch Service.
+
+It is a high-performance Remote Procedure Call framework that enables services to communicate through defined service methods.
+
+It uses:
+
+- Protocol Buffers (Protobuf).
+- HTTP/2.
+- Remote Procedure Calls (RPC).
+- Strongly typed service definitions.
+
+### Protocol Comparison
+
+| Feature | REST | SOAP | gRPC |
+|---|---|---|---|
+| Communication style | Resource-based | Message-based | Procedure-based |
+| Data format | JSON | XML | Protocol Buffers |
+| Transport | HTTP | HTTP and others | HTTP/2 |
+| Contract | API conventions / specifications | WSDL | `.proto` |
+| Main usage in FlexyTN | Authentication, Movies, Billing | Series | Watch |
+
+---
+
+## 🛠️ Technologies Used
+
+### Frontend
+- React.js
+- JavaScript
+- HTML5
+- CSS3
+- Axios / Fetch API
+- Lucide React
+
+### Backend
+- Java
+- Spring Boot
+- Node.js
+- Express.js
+- REST API
+- SOAP Web Services
+- gRPC
+- Protocol Buffers
+
+### Security and Authentication
+- JSON Web Tokens (JWT)
+- Role-Based Access Control
+
+### Infrastructure and Tools
+- Docker
+- Docker Compose
+- Git
+- GitHub
+- Visual Studio Code
+- Postman
+
+---
+
+## 📁 Project Structure
+
+```text
+soa-project-main/
+│
+├── compose.yaml
+├── .gitignore
+│
+├── frontend/
+│   ├── public/
+│   ├── src/
+│   │   ├── App.jsx
+│   │   ├── App.css
+│   │   └── ...
+│   └── package.json
+│
+└── services/
+    ├── auth/
+    │
+    ├── movie-service/
+    │
+    ├── billing-service/
+    │
+    ├── series-service/
+    │
+    └── watch-service/
+```
+
+*The structure above represents the main application components; individual service directories may contain additional implementation files.*
+
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+Make sure the following tools are installed:
+
+- Node.js and npm.
+- Java JDK.
+- Maven (if required by the Java services).
+- Docker.
+- Docker Compose.
+- Git.
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/Nassir1-1/flexytn.git
+```
+
+### 2. Navigate to the Project
+
+```bash
+cd flexytn
+```
+
+### 3. Configure Environment Variables
+
+Create the required `.env` configuration file using the variables expected by the backend services.
+
+Do not upload real passwords, API keys, JWT secrets, or payment credentials to GitHub.
+
+### 4. Start Backend Services
+
+Build and start the Docker services:
+
+```bash
+docker compose up -d --build
+```
+
+Check the running containers:
+
+```bash
+docker compose ps
+```
+
+To inspect service logs:
+
+```bash
+docker compose logs -f
+```
+
+### 5. Start the Frontend
+
+Open another terminal:
+
+```bash
+cd frontend
+```
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Start the React application:
+
+```bash
+npm start
+```
+
+The frontend is expected to be available at:
+
+```text
+http://localhost:3001
+```
+
+---
+
+## ✨ Main Features
+
+- User authentication and authorization.
+- JWT-based authentication.
+- Administrator and regular-user roles.
+- Movie browsing and management.
+- Movie creation, editing, and deletion.
+- Movie posters and video playback.
+- Series-related functionality through SOAP.
+- Watch-related functionality through gRPC.
+- Billing and payment integration.
+- Distributed backend architecture.
+- Docker-based service deployment.
+
+---
+
+## 🎓 Learning Objectives
+
+This project was developed as a practical implementation of concepts studied in Service-Oriented Architecture.
+
+It demonstrates:
+
+1. How to divide an application into independent services.
+2. How to implement RESTful APIs.
+3. How to develop and consume SOAP Web Services.
+4. How to implement gRPC communication.
+5. How to integrate different protocols into one application.
+6. How to manage authentication across distributed services.
+7. How to deploy multiple services using Docker Compose.
+
+---
+
+## 👨‍💻 Authors
+
+Developed as an academic project in the field of Computer Science and Service-Oriented Architecture.
+
+**Project:** FlexyTN – Distributed Video Streaming Platform
+
+**GitHub Repository:**  
+https://github.com/Nassir1-1/flexytn
+
+---
+
+## 📜 License
+
+This project was developed for educational purposes.
