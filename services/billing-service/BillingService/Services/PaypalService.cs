@@ -41,7 +41,10 @@ namespace BillingService.Services
             _billingService = billingService;
             _logger = logger;
 
-            _logger.LogInformation($"PayPal Service initialized with ClientID: {clientID.Substring(0, 10)}...");
+            if (string.IsNullOrEmpty(clientID) || string.IsNullOrEmpty(secret))
+                _logger.LogWarning("PayPal credentials are not configured: payments will fail until PAYPAL_CLIENT_ID and PAYPAL_SECRET are set.");
+            else
+                _logger.LogInformation("PayPal Service initialized.");
         }
 
         // ----------------- Get PayPal Access Token -----------------

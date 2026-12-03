@@ -20,7 +20,7 @@ namespace BillingService.Services
             _connectionString = EnvLoader.ConnectionString;
             _partnerSecret = EnvLoader.PartnerSecret;
             
-            Console.WriteLine($"[BillingService] Connection string: {_connectionString}");
+            Console.WriteLine("[BillingService] Database connection configured.");
         }
 
         // ----------------- Add Subscriber with PayPal Support -----------------
